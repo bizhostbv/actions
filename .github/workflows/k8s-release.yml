@@ -108,7 +108,10 @@ jobs:
           OCI="$RUNNER_TEMP/oci-$ARCH"; rm -rf "$OCI"
           buildah push --digestfile "$RUNNER_TEMP/digest-$ARCH" "$IMG" "oci:$OCI:$ARCH"
           CREDS=(); [ -n "${HARBOR_USER:-}" ] && CREDS=(--dest-creds "$HARBOR_USER:$HARBOR_TOKEN")
-          skopeo copy --preserve-digests "${CREDS[@]}" "oci:$OCI:$ARCH" "docker://$REPO@$(cat "$RUNNER_TEMP/digest-$ARCH")"
+          # --retry-times: a dropped connection mid-push (e.g. a proxy reload closing a keep-alive socket: "writing blob:
+          # Put …: EOF") is retried instead of failing the release. Safe: the push is by digest, so a retry writes the same
+          # content-addressed blobs and manifest again.
+          skopeo copy --retry-times 3 --preserve-digests "${CREDS[@]}" "oci:$OCI:$ARCH" "docker://$REPO@$(cat "$RUNNER_TEMP/digest-$ARCH")"
           rm -rf "$OCI"
           echo "digest_$ARCH=$(cat "$RUNNER_TEMP/digest-$ARCH")" >> "$GITHUB_OUTPUT"
 
