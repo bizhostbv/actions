@@ -18,6 +18,7 @@ on:
       gitops_repo: { required: false, type: string, default: 'git@github.com:bizhostbv/k8s-hotel-cluster-gitops.git' }
       values_file: { required: false, type: string, default: '' }   # override; else values/acc/<app>.yaml
       tag_key:     { required: false, type: string, default: '.image.tag' }   # yq path to the image tag to set
+      cache_repo:  { required: false, type: string, default: '' }   # optional layer cache: repository name inside `project` (e.g. build-cache); empty = no registry cache
     secrets:
       gitops_deploy_key: { required: true }
       # Optional: without them every registry call uses the runner's own login (the harbor-builder
@@ -95,11 +96,23 @@ jobs:
           DOCKERFILE: ${{ inputs.dockerfile }}
           CONTEXT: ${{ inputs.context }}
           BUILD_ARGS: ${{ inputs.build_args }}
+          CACHE_REPO: ${{ inputs.cache_repo }}
         run: |
           set -euo pipefail
           IMG="localhost/build:$ARCH"
           BA=(); for kv in $BUILD_ARGS; do BA+=(--build-arg "$kv"); done
-          buildah bud --layers --isolation chroot "${BA[@]}" -f "$DOCKERFILE" -t "$IMG" "$CONTEXT"
+          # Optional registry layer cache (cache_repo): the runner is ephemeral, so --layers alone never hits. Layers are
+          # looked up in and pushed to <registry>/<project>/<cache_repo> with the runner's registry login. Only an accelerator:
+          # an empty cache repository is a full build, and a failing cache (buildah fails the build when the cache push fails)
+          # is retried once without it, so the cache can never fail a release.
+          if [ -n "$CACHE_REPO" ]; then
+            CACHE="${REPO%/*}/$CACHE_REPO"
+            buildah bud --layers --isolation chroot --cache-from "$CACHE" --cache-to "$CACHE" "${BA[@]}" -f "$DOCKERFILE" -t "$IMG" "$CONTEXT" \
+              || { echo "::warning::build with cache $CACHE failed; building once more without the cache"
+                   buildah bud --layers --isolation chroot "${BA[@]}" -f "$DOCKERFILE" -t "$IMG" "$CONTEXT"; }
+          else
+            buildah bud --layers --isolation chroot "${BA[@]}" -f "$DOCKERFILE" -t "$IMG" "$CONTEXT"
+          fi
           # A runner on the wrong architecture would silently push a mislabelled image.
           GOT=$(buildah inspect --format '{{.OCIv1.Architecture}}' "$IMG")
           [ "$GOT" = "$ARCH" ] || { echo "::error::built $GOT on the $ARCH runner"; exit 1; }
