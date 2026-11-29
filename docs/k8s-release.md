@@ -22,6 +22,7 @@ repo holds the values. For a chart-based release see [k8s-release-chart](k8s-rel
 | `gitops_repo` | no | string | `git@github.com:bizhostbv/k8s-hotel-cluster-gitops.git` | SSH URL of the gitops repo |
 | `values_file` | no | string | `''` | Values file to edit. Empty means `values/acc/<app>.yaml` |
 | `tag_key` | no | string | `.image.tag` | `yq` path of the image tag to set |
+| `cache_repo` | no | string | `''` | Repository inside `project` used as a registry layer cache (`buildah --cache-from/--cache-to`). Empty means no registry cache, as before |
 
 ## Secrets
 
@@ -54,7 +55,7 @@ Job `build` (`needs: version`): a matrix of two legs, `fail-fast: true`.
 | amd64 | `[self-hosted, harbor-builder]` |
 | arm64 | `[self-hosted, harbor-builder-arm64]` |
 
-Each leg checks out, builds with `buildah bud --layers --isolation chroot`, checks that the image architecture matches the
+Each leg checks out, builds with `buildah bud --layers --isolation chroot` (with `cache_repo` set, also `--cache-from`/`--cache-to <registry>/<project>/<cache_repo>` using the runner's registry login; when that build fails, for example because the cache push fails, it builds once more without the cache), checks that the image architecture matches the
 leg, and pushes by digest without a tag (OCI layout, then `skopeo copy --preserve-digests`). The digest goes to the job output
 `digest_amd64` or `digest_arm64`.
 
